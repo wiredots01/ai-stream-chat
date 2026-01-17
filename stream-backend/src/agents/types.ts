@@ -7,7 +7,7 @@ export interface AIAgent {
   streamChat: StreamChat;
   getLastInteraction: () => number;
   init: () => Promise<void>;
-  disconnect: () => Promise<void>;
+  dispose: () => Promise<void>;
 
 }
 
