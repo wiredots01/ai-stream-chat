@@ -14,8 +14,16 @@ const EnvSchema = z
     OPENAI_API_KEY: z.string(),
     TAVILY_API_KEY: z.string(),
     
-    PORT: z.number().default(5001),
+    PORT: z.coerce.number().default(5001),
     
+    // Redis configuration (optional, defaults to localhost)
+    REDIS_URL: z.string().optional().default('redis://localhost:6379'),
+    
+    // PostgreSQL configuration (optional for now)
+    DATABASE_URL: z.string().optional(),
+    
+    // CORS configuration
+    ALLOWED_ORIGINS: z.string().optional(),
   });
 
 type Env = z.infer<typeof EnvSchema>;

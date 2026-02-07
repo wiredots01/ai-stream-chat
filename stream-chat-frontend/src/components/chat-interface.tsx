@@ -1,14 +1,14 @@
 import { useAIAgentStatus } from "@/hooks/use-ai-agent-status";
 import {
   Bot,
-  Briefcase,
-  FileText,
-  Lightbulb,
+  Code2,
+  FileCode,
   Menu,
-  MessageSquare,
+  Network,
   Sparkles,
+  Terminal,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, useMemo, useCallback, memo } from "react";
 import {
   Channel,
   MessageList,
@@ -35,50 +35,50 @@ const EmptyStateWithInput: React.FC<{
 }> = ({ onNewChatMessage }) => {
   const [inputText, setInputText] = useState("");
 
-  // Research-based writing prompts organized by category
+  // Developer-focused prompts organized by category
   const writingCategories = [
     {
-      id: "business",
-      icon: <Briefcase className="h-4 w-4" />,
-      title: "Business",
+      id: "react",
+      icon: <Code2 className="h-4 w-4" />,
+      title: "React",
       prompts: [
-        "Write a professional email to my boss about a project update",
-        "Draft a compelling LinkedIn post about a recent achievement",
-        "Create an executive summary for a quarterly business report",
-        "Write a persuasive proposal for a new marketing campaign",
+        "Create a reusable React component with TypeScript",
+        "Explain React hooks and when to use each one",
+        "Build a custom hook for API data fetching",
+        "Optimize React performance with useMemo and useCallback",
       ],
     },
     {
-      id: "content",
-      icon: <FileText className="h-4 w-4" />,
-      title: "Content",
+      id: "typescript",
+      icon: <FileCode className="h-4 w-4" />,
+      title: "TypeScript",
       prompts: [
-        "Write a blog post about emerging trends in my industry",
-        "Create engaging social media captions for a product launch",
-        "Draft a newsletter that drives customer engagement",
-        "Write compelling product descriptions that convert",
+        "Define TypeScript interfaces for my API response",
+        "Explain TypeScript generics with practical examples",
+        "Create type guards for runtime type checking",
+        "Configure tsconfig.json for a new project",
       ],
     },
     {
-      id: "communication",
-      icon: <MessageSquare className="h-4 w-4" />,
-      title: "Communication",
+      id: "devops",
+      icon: <Network className="h-4 w-4" />,
+      title: "DevOps",
       prompts: [
-        "Rewrite this text to be more clear and concise",
-        "Improve the tone of this message to sound more professional",
-        "Create a presentation script that keeps audiences engaged",
-        "Write customer service responses that build trust",
+        "Write a Docker compose file for my application stack",
+        "Create a CI/CD pipeline with GitHub Actions",
+        "Set up Kubernetes deployment configuration",
+        "Configure nginx as a reverse proxy with SSL",
       ],
     },
     {
-      id: "creative",
-      icon: <Lightbulb className="h-4 w-4" />,
-      title: "Creative",
+      id: "python",
+      icon: <Terminal className="h-4 w-4" />,
+      title: "Python",
       prompts: [
-        "Brainstorm innovative solutions for a common problem",
-        "Generate creative angles for a story or article",
-        "Develop character backstories for creative writing",
-        "Create compelling headlines that grab attention",
+        "Build a REST API with FastAPI and type hints",
+        "Create a data processing script with pandas",
+        "Write Python unit tests with pytest",
+        "Implement async/await for concurrent operations",
       ],
     },
   ];
@@ -88,7 +88,7 @@ const EmptyStateWithInput: React.FC<{
   };
 
   return (
-    <div className="flex flex-col h-full bg-gradient-to-br from-background via-background to-muted/20">
+    <div className="flex flex-col h-full bg-linear-to-br from-background via-background to-muted/20">
       <div className="flex-1 flex items-center justify-center overflow-y-auto p-6">
         <div className="text-center max-w-3xl w-full">
           {/* Hero Section */}
@@ -99,21 +99,21 @@ const EmptyStateWithInput: React.FC<{
               <Sparkles className="h-4 w-4 text-primary/60 absolute -top-1 -right-1" />
             </div>
             <h1 className="text-2xl font-bold text-foreground mb-2">
-              Your AI Writing Partner
+              Your AI Development Assistant
             </h1>
             <p className="text-sm text-muted-foreground mb-4">
-              From first drafts to final edits, I'm here to help you write
-              better, faster.
+              From code snippets to architecture decisions, I'm here to help you
+              build better, faster.
             </p>
           </div>
 
-          {/* Writing Prompt Categories - Tabbed Interface */}
+          {/* Developer Prompt Categories - Tabbed Interface */}
           <div className="mb-6">
             <h2 className="text-lg font-semibold text-foreground mb-4">
-              What would you like to write today?
+              What would you like to build today?
             </h2>
 
-            <Tabs defaultValue="business" className="w-full">
+            <Tabs defaultValue="react" className="w-full">
               <TabsList className="grid w-full grid-cols-4">
                 {writingCategories.map((category) => (
                   <TabsTrigger
@@ -158,10 +158,10 @@ const EmptyStateWithInput: React.FC<{
         <div className="p-4">
           <ChatInput
             sendMessage={onNewChatMessage}
-            placeholder="Describe what you'd like to write, or paste text to improve..."
+            placeholder="Ask a coding question, request code examples, or get architecture advice..."
             value={inputText}
             onValueChange={setInputText}
-            className="!p-4"
+            className="p-4!"
             isGenerating={false}
             onStopGenerating={() => {}}
           />
@@ -176,7 +176,7 @@ const EmptyStateWithInput: React.FC<{
   );
 };
 
-const MessageListEmptyIndicator = () => (
+const MessageListEmptyIndicator = memo(() => (
   <div className="h-full flex items-center justify-center">
     <div className="text-center px-4">
       <div className="relative inline-flex items-center justify-center w-12 h-12 mb-4">
@@ -184,31 +184,39 @@ const MessageListEmptyIndicator = () => (
         <Bot className="h-6 w-6 text-primary/80 relative z-10" />
       </div>
       <h2 className="text-lg font-medium text-foreground mb-2">
-        Ready to Write
+        Ready to Code
       </h2>
       <p className="text-sm text-muted-foreground">
-        Start the conversation and let's create something amazing together.
+        Start the conversation and let's build something amazing together.
       </p>
     </div>
   </div>
-);
+));
 
-const MessageListContent = () => {
+MessageListEmptyIndicator.displayName = "MessageListEmptyIndicator";
+
+const MessageListContent = memo(() => {
   const { messages, thread } = useChannelStateContext();
   const isThread = !!thread;
+
+  const hasMessages = useMemo(() => {
+    return messages && messages.length > 0;
+  }, [messages]);
 
   if (isThread) return null;
 
   return (
     <div className="flex-1 min-h-0">
-      {!messages?.length ? (
+      {!hasMessages ? (
         <MessageListEmptyIndicator />
       ) : (
         <MessageList Message={ChatMessage} />
       )}
     </div>
   );
-};
+});
+
+MessageListContent.displayName = "MessageListContent";
 
 export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   onToggleSidebar,
@@ -221,53 +229,67 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     backendUrl,
   });
 
-  const ChannelMessageInputComponent = () => {
+  const ChannelMessageInputComponent = memo(() => {
     const { sendMessage } = useChannelActionContext();
     const { channel, messages } = useChannelStateContext();
     const { aiState } = useAIState(channel);
     const [inputText, setInputText] = useState("");
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-    const isGenerating =
-      aiState === "AI_STATE_THINKING" ||
-      aiState === "AI_STATE_GENERATING" ||
-      aiState === "AI_STATE_EXTERNAL_SOURCES";
+    const isGenerating = useMemo(
+      () =>
+        aiState === "AI_STATE_THINKING" ||
+        aiState === "AI_STATE_GENERATING" ||
+        aiState === "AI_STATE_EXTERNAL_SOURCES",
+      [aiState]
+    );
 
-    console.log("aiState", aiState);
+    // Find the latest AI message only when needed
+    const latestAiMessage = useMemo(() => {
+      if (!isGenerating || !messages) return null;
+      return [...messages].reverse().find((m) => m.user?.id.startsWith("ai-bot"));
+    }, [messages, isGenerating]);
 
-    const handleStopGenerating = () => {
-      if (channel) {
-        const aiMessage = [...(messages || [])]
-          .reverse()
-          .find((m) => m.user?.id.startsWith("ai-bot"));
-        if (aiMessage) {
-          channel.sendEvent({
-            type: "ai_indicator.stop",
-            cid: channel.cid,
-            message_id: aiMessage.id,
-          });
-        }
+    const handleStopGenerating = useCallback(() => {
+      if (channel && latestAiMessage) {
+        channel.sendEvent({
+          type: "ai_indicator.stop",
+          cid: channel.cid,
+          message_id: latestAiMessage.id,
+        });
       }
-    };
+    }, [channel, latestAiMessage]);
+
+    const handleSendMessage = useCallback(
+      (message: { text: string }) => {
+        sendMessage({
+          localMessage: { text: message.text },
+          message: { text: message.text },
+        });
+      },
+      [sendMessage]
+    );
 
     return (
       <ChatInput
-        sendMessage={(message) => sendMessage({ localMessage: { text: message.text }, message: { text: message.text } })}
+        sendMessage={handleSendMessage}
         value={inputText}
         onValueChange={setInputText}
         textareaRef={textareaRef as React.RefObject<HTMLTextAreaElement>}
         showPromptToolbar={true}
-        className="!p-4"
+        className="p-4!"
         isGenerating={isGenerating}
         onStopGenerating={handleStopGenerating}
       />
     );
-  };
+  });
+
+  ChannelMessageInputComponent.displayName = "ChannelMessageInputComponent";
 
   return (
     <div className="flex flex-col h-full bg-background">
       {/* Enhanced Header */}
-      <header className="flex-shrink-0 flex items-center justify-between px-4 py-3 border-b bg-background/95 backdrop-blur-sm z-10">
+      <header className="shrink-0 flex items-center justify-between px-4 py-3 border-b bg-background/95 backdrop-blur-sm z-10">
         <div className="flex items-center gap-3">
           <Button
             variant="ghost"
@@ -279,7 +301,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
           </Button>
           <div className="flex items-center gap-3">
             <div className="relative">
-              <div className="w-8 h-8 bg-gradient-to-br from-primary to-primary/80 rounded-lg flex items-center justify-center">
+              <div className="w-8 h-8 bg-linear-to-br from-primary to-primary/80 rounded-lg flex items-center justify-center">
                 <Bot className="h-4 w-4 text-primary-foreground" />
               </div>
               {channel?.id && agentStatus.status === "connected" && (
@@ -288,10 +310,10 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-foreground">
-                {channel?.data?.name || "New Writing Session"}
+                {channel?.data?.name || "New Dev Session"}
               </h2>
               <p className="text-xs text-muted-foreground">
-                AI Writing Assistant • Always improving
+                AI Development Assistant • Always learning
               </p>
             </div>
           </div>

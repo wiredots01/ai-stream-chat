@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 export type AgentStatus = "disconnected" | "connecting" | "connected";
 
@@ -27,17 +28,23 @@ export const useAIAgentStatus = ({
 
     try {
       const response = await fetch(
-        `${backendUrl}/agent-status?channel_id=${channelId}`
+        `${backendUrl}/agent-status?channel_id=${channelId}`,
+        { signal: AbortSignal.timeout(5000) }
       );
       if (response.ok) {
         const data = await response.json();
         setStatus(data.status);
+        setError(null);
       } else {
         setStatus("disconnected");
+        setError("Failed to check agent status");
       }
     } catch (err) {
       console.error("Error checking agent status:", err);
       setStatus("disconnected");
+      if ((err as Error).name !== "AbortError") {
+        setError("Network error checking agent status");
+      }
     } finally {
       setLoading(false);
     }
@@ -65,6 +72,7 @@ export const useAIAgentStatus = ({
           channel_id: channelId,
           channel_type: "messaging",
         }),
+        signal: AbortSignal.timeout(10000),
       });
 
       if (!response.ok) {
@@ -73,16 +81,30 @@ export const useAIAgentStatus = ({
           `[useAIAgentStatus] Failed to start agent for ${channelId}:`,
           errorData.reason
         );
-        setError(errorData.reason || "Failed to start AI agent");
+        const errorMsg = errorData.error || errorData.reason || "Failed to start AI agent";
+        setError(errorMsg);
         setStatus("disconnected"); // Revert on failure
+        toast.error("AI Agent Error", {
+          description: errorMsg,
+        });
+      } else {
+        toast.success("AI Agent Started", {
+          description: "Your AI development assistant is now active",
+        });
       }
     } catch (err) {
       console.error(
         `[useAIAgentStatus] Network error starting AI agent for ${channelId}:`,
         err
       );
-      setError("Network error starting AI agent");
+      const errorMsg = (err as Error).name === "AbortError"
+        ? "Request timeout - please try again"
+        : "Network error starting AI agent";
+      setError(errorMsg);
       setStatus("disconnected"); // Revert on failure
+      toast.error("Connection Error", {
+        description: errorMsg,
+      });
     } finally {
       await checkStatus();
     }
@@ -104,6 +126,7 @@ export const useAIAgentStatus = ({
         body: JSON.stringify({
           channel_id: channelId,
         }),
+        signal: AbortSignal.timeout(10000),
       });
 
       if (!response.ok) {
@@ -112,16 +135,29 @@ export const useAIAgentStatus = ({
           `[useAIAgentStatus] Failed to stop agent for ${channelId}:`,
           errorData.reason
         );
-        setError(errorData.reason || "Failed to stop AI agent");
+        const errorMsg = errorData.error || errorData.reason || "Failed to stop AI agent";
+        setError(errorMsg);
+        toast.error("Error", {
+          description: errorMsg,
+        });
       } else {
         setStatus("disconnected"); // Optimistic update
+        toast.success("AI Agent Stopped", {
+          description: "Your AI assistant has been disconnected",
+        });
       }
     } catch (err) {
       console.error(
         `[useAIAgentStatus] Network error stopping AI agent for ${channelId}:`,
         err
       );
-      setError("Network error stopping AI agent");
+      const errorMsg = (err as Error).name === "AbortError"
+        ? "Request timeout - please try again"
+        : "Network error stopping AI agent";
+      setError(errorMsg);
+      toast.error("Connection Error", {
+        description: errorMsg,
+      });
     } finally {
       await checkStatus();
     }
@@ -140,6 +176,7 @@ export const useAIAgentStatus = ({
   useEffect(() => {
     checkStatus();
   }, [checkStatus]);
+
   // Poll status periodically
   useEffect(() => {
     if (channelId) {

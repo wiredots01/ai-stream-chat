@@ -2,6 +2,12 @@ import OpenAI from "openai";
 import type { AssistantStream } from "openai/lib/AssistantStream";
 import type { Channel, Event, MessageResponse, StreamChat } from "stream-chat";
 import { env } from "@/config/env";
+import { LIMITS, OPENAI_COSTS } from "@/config/limits";
+import { logger } from "@/utils/logger";
+import { retryWithBackoff } from "@/utils/retry";
+import { RedisAgentStore } from "@/store/redis-agent-store";
+import { conversationService } from "@/services/conversation-service";
+import { webSearchCounter, costTracker } from "@/utils/metrics";
 
 export class OpenAIResponseHandler {
   private message_text = "";
@@ -9,6 +15,8 @@ export class OpenAIResponseHandler {
   private run_id = "";
   private is_done = false;
   private last_update_time = 0;
+  private web_search_count = 0;
+  private total_tokens_used = 0;
 
   constructor(
     private readonly openai: OpenAI,
@@ -17,6 +25,7 @@ export class OpenAIResponseHandler {
     private readonly chatClient: StreamChat,
     private readonly channel: Channel,
     private readonly message: MessageResponse,
+    private readonly agentStore: RedisAgentStore,
     private readonly onDispose: () => void
   ) {
     this.chatClient.on("ai_indicator.stop", this.handleStopGenerating);
@@ -38,12 +47,23 @@ export class OpenAIResponseHandler {
             event.data.required_action?.type === "submit_tool_outputs"
           ) {
             this.run_id = event.data.id;
+
+            // Check web search limit
+            if (this.web_search_count >= LIMITS.MAX_WEB_SEARCHES_PER_RUN) {
+              logger.warn("Web search limit reached for this run", {
+                count: this.web_search_count,
+                limit: LIMITS.MAX_WEB_SEARCHES_PER_RUN,
+              });
+              break;
+            }
+
             await this.channel.sendEvent({
               type: "ai_indicator.update",
               ai_state: "AI_STATE_EXTERNAL_SOURCES",
               cid: cid,
               message_id: message_id,
             });
+
             const toolCalls =
               event.data.required_action.submit_tool_outputs.tool_calls;
             toolOutputs = [];
@@ -57,15 +77,21 @@ export class OpenAIResponseHandler {
                     tool_call_id: toolCall.id,
                     output: searchResult,
                   });
+                  this.web_search_count++;
+                  webSearchCounter.inc({ status: "success" });
                 } catch (e) {
-                  console.error(
+                  logger.error(
                     "Error parsing tool arguments or performing web search",
-                    e
+                    {
+                      error: (e as Error).message,
+                      toolCallId: toolCall.id,
+                    }
                   );
                   toolOutputs.push({
                     tool_call_id: toolCall.id,
                     output: JSON.stringify({ error: "failed to call tool" }),
                   });
+                  webSearchCounter.inc({ status: "error" });
                 }
               }
             }
@@ -75,6 +101,7 @@ export class OpenAIResponseHandler {
 
           if (event.event === "thread.run.completed") {
             isCompleted = true;
+            this.total_tokens_used = event.data.usage?.total_tokens || 0;
             break; // Exit the inner loop
           }
 
@@ -102,8 +129,15 @@ export class OpenAIResponseHandler {
           toolOutputs = []; // Reset tool outputs
         }
       }
+
+      // Track cost and usage
+      await this.trackUsageAndCost();
     } catch (error) {
-      console.error("An error occurred during the run:", error);
+      logger.error("An error occurred during the run", {
+        error: (error as Error).message,
+        threadId: this.openAiThread.id,
+        messageId: message_id,
+      });
       await this.handleError(error as Error);
     } finally {
       await this.dispose();
@@ -117,6 +151,12 @@ export class OpenAIResponseHandler {
     this.is_done = true;
     this.chatClient.off("ai_indicator.stop", this.handleStopGenerating);
     this.onDispose();
+
+    logger.debug("Response handler disposed", {
+      messageId: this.message.id,
+      totalTokens: this.total_tokens_used,
+      webSearches: this.web_search_count,
+    });
   };
 
   private readonly handleStopGenerating = async (event: Event) => {
@@ -124,15 +164,24 @@ export class OpenAIResponseHandler {
       return;
     }
 
-    console.log("Stop generating for message", this.message.id);
+    logger.info("Stop generating requested", {
+      messageId: this.message.id,
+      runId: this.run_id,
+    });
+
     if (!this.openai || !this.openAiThread || !this.run_id) {
       return;
     }
 
     try {
-      await this.openai.beta.threads.runs.cancel(this.run_id, { thread_id: this.openAiThread.id });
+      await this.openai.beta.threads.runs.cancel(this.run_id, {
+        thread_id: this.openAiThread.id,
+      });
     } catch (e) {
-      console.error("Error cancelling run", e);
+      logger.error("Error cancelling run", {
+        error: (e as Error).message,
+        runId: this.run_id,
+      });
     }
 
     await this.channel.sendEvent({
@@ -150,6 +199,7 @@ export class OpenAIResponseHandler {
 
     if (event.event === "thread.run.created") {
       this.run_id = event.data.id;
+      logger.debug("Run created", { runId: this.run_id });
     } else if (event.event === "thread.message.delta") {
       const textDelta = event.data.delta.content?.[0];
       if (textDelta?.type === "text" && textDelta.text) {
@@ -164,18 +214,37 @@ export class OpenAIResponseHandler {
         this.chunk_counter += 1;
       }
     } else if (event.event === "thread.message.completed") {
+      const finalText =
+        event.data.content[0].type === "text"
+          ? event.data.content[0].text.value
+          : this.message_text;
+
       this.chatClient.partialUpdateMessage(id, {
-        set: {
-          text:
-            event.data.content[0].type === "text"
-              ? event.data.content[0].text.value
-              : this.message_text,
+        set: { text: finalText },
+      });
+
+      // Save AI message to database
+      conversationService.saveMessage({
+        id: this.message.id,
+        conversationId: this.openAiThread.id,
+        role: "assistant",
+        content: finalText,
+        metadata: {
+          model: "gpt-4o",
+          webSearches: this.web_search_count,
         },
       });
+
       this.channel.sendEvent({
         type: "ai_indicator.clear",
         cid: cid,
         message_id: id,
+      });
+
+      logger.debug("Message completed", {
+        messageId: id,
+        length: finalText.length,
+        chunks: this.chunk_counter,
       });
     } else if (event.event === "thread.run.step.created") {
       if (event.data.step_details.type === "message_creation") {
@@ -212,51 +281,91 @@ export class OpenAIResponseHandler {
     const TAVILY_API_KEY = env.TAVILY_API_KEY;
 
     if (!TAVILY_API_KEY) {
+      logger.warn("Tavily API key not configured");
       return JSON.stringify({
         error: "Web search is not available. API key not configured.",
       });
     }
 
-    console.log(`Performing web search for: "${query}"`);
+    logger.info("Performing web search", { query });
 
-    try {
-      const response = await fetch("https://api.tavily.com/search", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${TAVILY_API_KEY}`,
-        },
-        body: JSON.stringify({
-          query: query,
-          search_depth: "advanced",
-          max_results: 5,
-          include_answer: true,
-          include_raw_content: false,
-        }),
-      });
+    return retryWithBackoff(
+      async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(
+          () => controller.abort(),
+          LIMITS.WEB_SEARCH_TIMEOUT_MS
+        );
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`Tavily search failed for query "${query}":`, errorText);
-        return JSON.stringify({
-          error: `Search failed with status: ${response.status}`,
-          details: errorText,
-        });
-      }
+        try {
+          const response = await fetch("https://api.tavily.com/search", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${TAVILY_API_KEY}`,
+            },
+            body: JSON.stringify({
+              query: query,
+              search_depth: "advanced",
+              max_results: LIMITS.MAX_WEB_SEARCH_RESULTS,
+              include_answer: true,
+              include_raw_content: false,
+            }),
+            signal: controller.signal,
+          });
 
-      const data = await response.json();
-      console.log(`Tavily search successful for query "${query}"`);
+          clearTimeout(timeoutId);
 
-      return JSON.stringify(data);
-    } catch (error) {
-      console.error(
-        `An exception occurred during web search for "${query}":`,
-        error
+          if (!response.ok) {
+            const errorText = await response.text();
+            logger.error("Tavily search failed", {
+              query,
+              status: response.status,
+              error: errorText,
+            });
+            throw new Error(`Search failed with status: ${response.status}`);
+          }
+
+          const data = await response.json();
+          logger.info("Tavily search successful", { query });
+          return JSON.stringify(data);
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      },
+      { maxRetries: 2, initialDelay: 1000 }
+    );
+  };
+
+  private readonly trackUsageAndCost = async () => {
+    if (this.total_tokens_used === 0) return;
+
+    // Estimate cost (GPT-4o pricing)
+    const inputTokens = Math.floor(this.total_tokens_used * 0.6); // Rough estimate
+    const outputTokens = this.total_tokens_used - inputTokens;
+
+    const inputCost = (inputTokens / 1000) * OPENAI_COSTS["gpt-4o"].input;
+    const outputCost = (outputTokens / 1000) * OPENAI_COSTS["gpt-4o"].output;
+    const totalCost = inputCost + outputCost;
+    const costCents = Math.round(totalCost * 100);
+
+    logger.info("Usage tracked", {
+      tokens: this.total_tokens_used,
+      costCents,
+      webSearches: this.web_search_count,
+    });
+
+    // Track metrics
+    costTracker.inc({ service: "openai", model: "gpt-4o" }, totalCost);
+
+    // Save to database
+    const userId = this.message.user?.id;
+    if (userId) {
+      await conversationService.updateUsageStats(
+        userId,
+        this.total_tokens_used,
+        costCents
       );
-      return JSON.stringify({
-        error: "An exception occurred during the search.",
-        message: error instanceof Error ? error.message : "Unknown error",
-      });
     }
   };
 }
